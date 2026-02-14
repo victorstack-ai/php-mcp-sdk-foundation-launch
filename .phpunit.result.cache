@@ -1,0 +1,1 @@
+{"version":2,"defects":[],"times":{"VictorStackAi\\McpSdk\\Tests\\McpClientTest::testListToolsReturnsToolDefinitions":0.001,"VictorStackAi\\McpSdk\\Tests\\McpClientTest::testCallToolReturnsResultPayload":0,"VictorStackAi\\McpSdk\\Tests\\McpClientTest::testProtocolErrorsThrowMcpException":0}}
