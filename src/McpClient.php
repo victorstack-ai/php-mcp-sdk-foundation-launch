@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace VictorStackAi\McpSdk;
 
+use Closure;
+use RuntimeException;
 use VictorStackAi\McpSdk\Exception\McpException;
 use VictorStackAi\McpSdk\Transport\TransportInterface;
 
@@ -11,8 +13,35 @@ final class McpClient
 {
     private int $requestId = 1;
 
-    public function __construct(private readonly TransportInterface $transport)
-    {
+    private readonly TransportInterface $transport;
+    private readonly int $maxRetries;
+    private readonly int $retryDelay;
+    private readonly float $retryMultiplier;
+
+    /** @var Closure(int): void */
+    private readonly Closure $sleeper;
+
+    /**
+     * @param TransportInterface  $transport       The transport used to send JSON-RPC requests.
+     * @param int                 $maxRetries      Maximum number of retry attempts (0 = no retries).
+     * @param int                 $retryDelay      Base delay in milliseconds before the first retry.
+     * @param float               $retryMultiplier Multiplier applied to the delay after each retry.
+     * @param (Closure(int): void)|null $sleeper   Optional sleep function for testing (receives ms).
+     */
+    public function __construct(
+        TransportInterface $transport,
+        int $maxRetries = 3,
+        int $retryDelay = 500,
+        float $retryMultiplier = 2.0,
+        ?Closure $sleeper = null,
+    ) {
+        $this->transport       = $transport;
+        $this->maxRetries      = $maxRetries;
+        $this->retryDelay      = $retryDelay;
+        $this->retryMultiplier = $retryMultiplier;
+        $this->sleeper         = $sleeper ?? static function (int $ms): void {
+            usleep($ms * 1000);
+        };
     }
 
     /**
@@ -64,7 +93,7 @@ final class McpClient
             'params' => $params,
         ];
 
-        $response = $this->transport->send($payload);
+        $response = $this->sendWithRetry($payload);
 
         if (isset($response['error'])) {
             $message = 'Unknown MCP error';
@@ -81,5 +110,37 @@ final class McpClient
         /** @var array<string, mixed> $result */
         $result = $response['result'];
         return $result;
+    }
+
+    /**
+     * Sends the payload through the transport, retrying on transient
+     * RuntimeException failures with exponential backoff.
+     *
+     * Protocol-level errors (JSON-RPC error responses) are **not** retried
+     * because the server deliberately returned an error.
+     *
+     * @param array<string, mixed> $payload
+     *
+     * @return array<string, mixed>
+     */
+    private function sendWithRetry(array $payload): array
+    {
+        $attempts = 0;
+        $delay    = $this->retryDelay;
+
+        while (true) {
+            try {
+                return $this->transport->send($payload);
+            } catch (RuntimeException $e) {
+                $attempts++;
+
+                if ($attempts > $this->maxRetries) {
+                    throw $e;
+                }
+
+                ($this->sleeper)($delay);
+                $delay = (int) round($delay * $this->retryMultiplier);
+            }
+        }
     }
 }
